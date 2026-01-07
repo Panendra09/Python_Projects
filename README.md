@@ -10,7 +10,7 @@ https://www.youtube.com/watch?v=hMpqYQrDeqc
 - Python Code to build AI recommendation system
 
 ## 🚀 How to Use
-1. Click **Code → Download ZIP**
+1. Click **Shopping_AI Assiatance" → Download ZIP**
 2. Extract files
 3. Open project in editor
 
