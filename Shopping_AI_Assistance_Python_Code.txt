@@ -1,0 +1,594 @@
+import pandas as pd
+from sklearn.metrics.pairwise import cosine_similarity
+from flask import Flask, render_template_string, jsonify
+import warnings
+
+warnings.filterwarnings('ignore')
+
+print("✅ All libraries imported successfully!")
+
+# ============================================
+# STEP 1: Create Sample E-commerce Data
+# ============================================
+
+data = {
+    'user_id': [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10],
+    'product_id': [101, 102, 103, 101, 104, 106, 102, 103, 105, 101, 102, 103, 104, 105, 101, 106, 107, 102, 104, 103,
+                   107, 104, 105, 106, 107],
+    'rating': [5, 4, 5, 5, 3, 4, 4, 5, 4, 5, 4, 5, 4, 3, 5, 4, 3, 4, 5, 5, 3, 4, 5, 4, 5]
+}
+
+df = pd.DataFrame(data)
+
+print("\n📊 Our Purchase Data:")
+print(df.head(10))
+print(f"\n📈 Dataset Stats:")
+print(f"Total Users: {df['user_id'].nunique()}")
+print(f"Total Products: {df['product_id'].nunique()}")
+print(f"Total Purchases: {len(df)}")
+
+# ============================================
+# STEP 2: Create User-Item Matrix
+# ============================================
+
+user_item_matrix = df.pivot_table(
+    index='user_id',
+    columns='product_id',
+    values='rating',
+    fill_value=0
+)
+
+print("\n🔢 User-Item Matrix:")
+print(user_item_matrix)
+
+# ============================================
+# STEP 3: Calculate User Similarity
+# ============================================
+
+user_similarity = cosine_similarity(user_item_matrix)
+user_similarity_df = pd.DataFrame(
+    user_similarity,
+    index=user_item_matrix.index,
+    columns=user_item_matrix.index
+)
+
+print("\n🤝 User Similarity Matrix:")
+print(user_similarity_df.round(2))
+
+
+# ============================================
+# STEP 4: Recommendation Function
+# ============================================
+
+def get_recommendations(user_id, num_recommendations=3):
+    """Generate top N product recommendations"""
+
+    print(f"\n🔍 Generating recommendations for User {user_id}...")
+
+    # Check if user exists
+    if user_id not in user_item_matrix.index:
+        print(f"❌ User {user_id} not found!")
+        return []
+
+    # Get products the user hasn't rated
+    user_ratings = user_item_matrix.loc[user_id]
+    unrated_products = user_ratings[user_ratings == 0].index.tolist()
+
+    print(f"   Unrated products: {unrated_products}")
+
+    if not unrated_products:
+        print("   ℹ️ User has rated all products")
+        return []
+
+    # Get similar users
+    similar_users = user_similarity_df[user_id].sort_values(ascending=False)
+    similar_users = similar_users.drop(user_id)
+
+    print(f"   Top 3 similar users: {similar_users.head(3).to_dict()}")
+
+    # Calculate predictions
+    recommendations = {}
+
+    for product_id in unrated_products:
+        weighted_sum = 0
+        similarity_sum = 0
+
+        for other_user_id, similarity_score in similar_users.items():
+            other_user_rating = user_item_matrix.loc[other_user_id, product_id]
+
+            if other_user_rating > 0:
+                weighted_sum += similarity_score * other_user_rating
+                similarity_sum += similarity_score
+
+        if similarity_sum > 0:
+            predicted_rating = weighted_sum / similarity_sum
+            recommendations[product_id] = predicted_rating
+
+    sorted_recommendations = sorted(
+        recommendations.items(),
+        key=lambda x: x[1],
+        reverse=True
+    )
+
+    print(f"   Found {len(sorted_recommendations)} recommendations")
+
+    return sorted_recommendations[:num_recommendations]
+
+
+# ============================================
+# STEP 5: Product Catalog
+# ============================================
+
+product_catalog = {
+    101: {"name": "Wireless Headphones", "price": 79.99, "category": "Electronics", "image": "🎧"},
+    102: {"name": "Running Shoes", "price": 89.99, "category": "Sports", "image": "👟"},
+    103: {"name": "Coffee Maker", "price": 49.99, "category": "Home", "image": "☕"},
+    104: {"name": "Yoga Mat", "price": 29.99, "category": "Sports", "image": "🧘"},
+    105: {"name": "Laptop Stand", "price": 39.99, "category": "Electronics", "image": "💻"},
+    106: {"name": "Water Bottle", "price": 19.99, "category": "Sports", "image": "💧"},
+    107: {"name": "Desk Lamp", "price": 34.99, "category": "Home", "image": "💡"}
+}
+
+#Test recommendations
+
+
+print("\n" + "=" * 60)
+print(" TESTING RECOMMENDATIONS IN CONSOLE")
+print("=" * 60)
+
+for test_user in [1, 3, 5]:
+    recommendations = get_recommendations(test_user)
+
+    if recommendations:
+        print(f"\n👤 User {test_user} Recommendations:")
+        for i, (product_id, rating) in enumerate(recommendations, 1):
+            prod_name = product_catalog[product_id]['name']
+            print(f"   {i}. {prod_name} (Score: {rating:.2f})")
+    else:
+        print(f"\n👤 User {test_user}: No recommendations")
+
+# Flask Web App
+
+
+app = Flask(__name__)
+
+HTML_TEMPLATE = '''
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Shopping Assistant</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            max-width: 800px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #667eea;
+            text-align: center;
+            margin-bottom: 10px;
+            font-size: 2.5em;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 1.1em;
+        }
+
+        .input-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 600;
+        }
+
+        input {
+            width: 100%;
+            padding: 15px;
+            font-size: 16px;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            transition: all 0.3s;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        button {
+            width: 100%;
+            padding: 15px;
+            font-size: 18px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px rgba(102, 126, 234, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        #results {
+            margin-top: 30px;
+        }
+
+        .recommendations-title {
+            color: #333;
+            margin-bottom: 20px;
+            font-size: 1.5em;
+            text-align: center;
+        }
+
+        .recommendation {
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            padding: 20px;
+            margin: 15px 0;
+            border-radius: 15px;
+            border-left: 5px solid #667eea;
+            animation: slideIn 0.5s ease-out;
+            transition: transform 0.3s, box-shadow 0.3s;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateX(-30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        .recommendation:hover {
+            transform: translateX(10px);
+            box-shadow: 0 5px 20px rgba(0,0,0,0.1);
+        }
+
+        .product-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .product-icon {
+            font-size: 2em;
+            margin-right: 15px;
+        }
+
+        .product-name {
+            font-size: 1.3em;
+            color: #333;
+            font-weight: 600;
+        }
+
+        .product-details {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 10px;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .detail-item {
+            background: white;
+            padding: 8px 15px;
+            border-radius: 8px;
+            font-size: 0.9em;
+        }
+
+        .category {
+            color: #764ba2;
+            font-weight: 600;
+        }
+
+        .price {
+            color: #2ecc71;
+            font-weight: 700;
+            font-size: 1.1em;
+        }
+
+        .rating {
+            color: #ffa500;
+            font-weight: 700;
+        }
+
+        .loading {
+            text-align: center;
+            color: #667eea;
+            font-size: 1.2em;
+            margin-top: 20px;
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .error {
+            background: #ff6b6b;
+            color: white;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 20px;
+            text-align: center;
+            animation: shake 0.5s;
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-10px); }
+            75% { transform: translateX(10px); }
+        }
+
+        .success {
+            background: #51cf66;
+            color: white;
+            padding: 10px;
+            border-radius: 8px;
+            margin-top: 10px;
+            text-align: center;
+            font-size: 0.9em;
+        }
+
+        .debug-info {
+            background: #f8f9fa;
+            padding: 10px;
+            border-radius: 8px;
+            margin-top: 20px;
+            font-family: monospace;
+            font-size: 0.85em;
+            color: #495057;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🤖 AI Shopping Assistant</h1>
+        <p class="subtitle">Personalized recommendations powered by collaborative filtering</p>
+
+        <div class="input-group">
+            <label for="userId">Enter User ID (1-10)</label>
+            <input 
+                type="number" 
+                id="userId" 
+                placeholder="e.g., 1" 
+                min="1" 
+                max="10"
+                value="1"
+            >
+        </div>
+
+        <button onclick="getRecommendations()" id="getRecsBtn">
+            ✨ Get My Recommendations
+        </button>
+
+        <div id="results"></div>
+    </div>
+
+    <script>
+        console.log('🚀 JavaScript loaded successfully');
+
+        async function getRecommendations() {
+            console.log('🔘 Button clicked');
+
+            const userId = document.getElementById('userId').value;
+            const resultsDiv = document.getElementById('results');
+            const button = document.getElementById('getRecsBtn');
+
+            console.log('👤 User ID:', userId);
+
+            // Validation
+            if (!userId || userId < 1 || userId > 10) {
+                resultsDiv.innerHTML = '<div class="error">⚠️ Please enter a valid User ID (1-10)</div>';
+                return;
+            }
+
+            // Disable button and show loading
+            button.disabled = true;
+            button.textContent = '⏳ Loading...';
+            resultsDiv.innerHTML = '<div class="loading">🔮 AI is analyzing your preferences...</div>';
+
+            try {
+                console.log('📡 Fetching recommendations from server...');
+                const response = await fetch('/recommend/' + userId);
+                console.log('📥 Response status:', response.status);
+
+                const data = await response.json();
+                console.log('📦 Response data:', data);
+
+                // Re-enable button
+                button.disabled = false;
+                button.textContent = '✨ Get My Recommendations';
+
+                if (data.error) {
+                    console.error('❌ Error from server:', data.error);
+                    resultsDiv.innerHTML = `<div class="error">❌ ${data.error}</div>`;
+                    return;
+                }
+
+                if (!data.recommendations || data.recommendations.length === 0) {
+                    resultsDiv.innerHTML = '<div class="error">ℹ️ No recommendations available. You have rated all products!</div>';
+                    return;
+                }
+
+                console.log('✅ Got', data.recommendations.length, 'recommendations');
+
+                let html = '<h2 class="recommendations-title">🎁 Recommended Just For You</h2>';
+
+                data.recommendations.forEach((item, index) => {
+                    console.log(`   ${index + 1}. ${item.name} - ${item.predicted_rating}`);
+                    html += `
+                        <div class="recommendation" style="animation-delay: ${index * 0.1}s">
+                            <div class="product-header">
+                                <div class="product-icon">${item.image}</div>
+                                <div class="product-name">${index + 1}. ${item.name}</div>
+                            </div>
+                            <div class="product-details">
+                                <div class="detail-item category">📦 ${item.category}</div>
+                                <div class="detail-item price">💰 $${item.price}</div>
+                                <div class="detail-item rating">⭐ ${item.predicted_rating}/5.0</div>
+                            </div>
+                        </div>
+                    `;
+                });
+
+                html += '<div class="success">✅ Recommendations loaded successfully!</div>';
+
+                resultsDiv.innerHTML = html;
+                console.log('🎉 Recommendations displayed!');
+
+            } catch (error) {
+                console.error('💥 JavaScript error:', error);
+                button.disabled = false;
+                button.textContent = '✨ Get My Recommendations';
+                resultsDiv.innerHTML = `
+                    <div class="error">
+                        ❌ Failed to get recommendations
+                    </div>
+                    <div class="debug-info">
+                        <strong>Error Details:</strong><br>
+                        ${error.message}<br><br>
+                        <strong>Please check:</strong><br>
+                        1. Is the Flask server running?<br>
+                        2. Check the browser console (F12)<br>
+                        3. Check the terminal for error messages
+                    </div>
+                `;
+            }
+        }
+
+        // Allow Enter key to submit
+        document.getElementById('userId').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                getRecommendations();
+            }
+        });
+
+        // Test connection on page load
+        window.addEventListener('load', function() {
+            console.log('✅ Page loaded successfully');
+            console.log('🔗 Testing server connection...');
+
+            fetch('/recommend/1')
+                .then(response => {
+                    console.log('✅ Server is responding!');
+                    return response.json();
+                })
+                .then(data => {
+                    console.log('✅ Server data:', data);
+                })
+                .catch(error => {
+                    console.error('❌ Server connection failed:', error);
+                });
+        });
+    </script>
+</body>
+</html>
+'''
+
+
+@app.route('/')
+def home():
+    print("📄 Serving home page...")
+    return render_template_string(HTML_TEMPLATE)
+
+
+@app.route('/recommend/<int:user_id>')
+def recommend(user_id):
+    print(f"\n🔔 API called for User {user_id}")
+
+    try:
+        if user_id not in user_item_matrix.index:
+            print(f"   ❌ User {user_id} not found in matrix")
+            return jsonify({'error': f'User {user_id} not found'}), 404
+
+        recommendations = get_recommendations(user_id, num_recommendations=3)
+
+        if not recommendations:
+            print("   ℹ️ No recommendations available")
+            return jsonify({'recommendations': []})
+
+        result = []
+        for product_id, rating in recommendations:
+            product_info = product_catalog.get(int(product_id), {})
+            result.append({
+                'product_id': int(product_id),
+                'name': str(product_info.get('name', 'Unknown')),
+                'price': float(product_info.get('price', 0)),
+                'category': str(product_info.get('category', 'Unknown')),
+                'image': str(product_info.get('image', '📦')),
+                'predicted_rating': float(round(rating, 2))
+            })
+
+        print(f"   ✅ Returning {len(result)} recommendations")
+        return jsonify({'recommendations': result})
+
+    except Exception as e:
+        print(f"    Error: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+if __name__ == '__main__':
+    print("\n" + "=" * 60)
+    print(" STARTING AI SHOPPING ASSISTANT")
+    print("=" * 60)
+    print(" Server URL: http://localhost:5000")
+    print(" Or try: http://127.0.0.1:5000")
+    print(" Press CTRL+C to stop the server")
+    print("=" * 60)
+    print("\n DEBUGGING TIPS:")
+    print("   1. Open browser console (F12) to see JavaScript logs")
+    print("   2. Watch this terminal for server logs")
+    print("   3. Try clicking the button multiple times")
+    print("=" * 60 + "\n")
+
+    app.run(debug=True, port=5000, host='127.0.0.1')
